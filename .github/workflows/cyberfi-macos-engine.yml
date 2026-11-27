@@ -92,6 +92,11 @@ jobs:
                   pnpm --filter @slopus/happy-agent-compute build
                   pnpm --filter @slopus/happy-agent-modules build
                   pnpm --filter @slopus/happy-agent build
+            - name: Verify GPT-6.2 catalog, packaged provider and bundled Codex
+              run: |
+                  pnpm --filter @slopus/happy-providers exec vitest run tests/codexModelProperties.test.ts tests/modelIds.test.ts tests/codexCliAgentModels.test.ts --maxWorkers=1
+                  pnpm --filter @slopus/happy-agent-modules exec vitest run tests/config/optInModels.test.ts --maxWorkers=1
+                  node cyberfi-overlay/branding/verify-gpt62.mjs .
             - name: Verify exact provider binding and evidence-backed child completion
               run: |
                   pnpm --filter @slopus/happy-providers exec vitest run tests/vendors/codexToolSearch.test.ts --maxWorkers=1

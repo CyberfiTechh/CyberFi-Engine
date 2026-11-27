@@ -1,0 +1,625 @@
+diff --git a/package.json b/package.json
+index 587a3232..7c533229 100644
+--- a/package.json
++++ b/package.json
+@@ -44,6 +44,7 @@
+     "packageManager": "pnpm@10.28.1",
+     "pnpm": {
+         "overrides": {
++            "@openai/codex": "0.166.0",
+             "@slopus/happy-providers": "0.0.53",
+             "@steve.kite/stdlib": "0.0.12"
+         },
+diff --git a/packages/happy-agent-modules/sources/config/impl/agentCatalog.ts b/packages/happy-agent-modules/sources/config/impl/agentCatalog.ts
+index 4e94bf0c..afdb7883 100644
+--- a/packages/happy-agent-modules/sources/config/impl/agentCatalog.ts
++++ b/packages/happy-agent-modules/sources/config/impl/agentCatalog.ts
+@@ -144,6 +144,16 @@ const MODEL_CONTEXTS: Readonly<Record<string, AgentModelContext>> = Object.freez
+         contextWindow: 272_000,
+         autoCompactWindow: 244_800,
+     }),
++    // Codex 0.166.0 catalog, commit 6c0cee502d215e5df2dd9a303cf2e252229c9e12.
++    // Use subscription defaults, rather than the optional 872k maximum.
++    "openai/gpt-6.2-sol": Object.freeze({
++        contextWindow: 500_000,
++        autoCompactWindow: 450_000,
++    }),
++    "openai/gpt-6.2-astra": Object.freeze({
++        contextWindow: 272_000,
++        autoCompactWindow: 244_800,
++    }),
+     "openai/gpt-6.1-sol": Object.freeze({
+         contextWindow: 272_000,
+         autoCompactWindow: 244_800,
+@@ -211,6 +221,9 @@ const ALL_BUT_OFF: AgentModel["effortLevels"] = ["low", "medium", "high", "xhigh
+  * conversations already on a superseded model keep working while new choices go to its successor.
+  */
+ const CATALOG: readonly CuratedAgentModel[] = [
++    // Ultra delegates automatically in Codex and is outside the native effort surface.
++    model("codex", "openai/gpt-6.2-sol", "GPT-6.2 Sol", ALL_BUT_OFF, "low", ["priority"]),
++    model("codex", "openai/gpt-6.2-astra", "GPT-6.2 Astra", ALL_BUT_OFF, "low", ["priority"]),
+     model("codex", "openai/gpt-6.1-sol", "GPT-6.1 Sol", ALL_BUT_OFF, "high", ["priority"]),
+     // Same source as MODEL_CONTEXTS: low by default, Fast=priority (1.5x speed).
+     // Like Sol, omit upstream's automatic-delegation "ultra" from Happy's effort surface.
+diff --git a/packages/happy-agent-modules/tests/config/optInModels.test.ts b/packages/happy-agent-modules/tests/config/optInModels.test.ts
+index 38b68eb4..8c249a9a 100644
+--- a/packages/happy-agent-modules/tests/config/optInModels.test.ts
++++ b/packages/happy-agent-modules/tests/config/optInModels.test.ts
+@@ -23,6 +23,36 @@ async function configuration(...lines: string[]) {
+ }
+
+ describe("opt-in models", () => {
++    it("offers GPT-6.2 first with native defaults and applies account filters", async () => {
++        const config = await configuration("[providers.codex]", "enabled = true");
++        const models = config.catalog.filter(
++            (model) => model.providerId === "codex" && model.enabled && !model.hidden,
++        );
++        expect(models.slice(0, 2).map((model) => model.id)).toEqual([
++            "openai/gpt-6.2-sol",
++            "openai/gpt-6.2-astra",
++        ]);
++        for (const model of models.slice(0, 2)) {
++            expect(model.defaultEffort).toBe("low");
++            expect(model.effortLevels).toEqual(["low", "medium", "high", "xhigh", "max"]);
++            expect(config.isSubagentModelAllowed("codex", model.id)).toBe(true);
++        }
++        expect(config.modelContext("codex", "openai/gpt-6.2-sol")).toEqual({
++            contextWindow: 500_000,
++            autoCompactWindow: 450_000,
++        });
++        expect(config.modelContext("codex", "openai/gpt-6.2-astra")).toEqual({
++            contextWindow: 272_000,
++            autoCompactWindow: 244_800,
++        });
++        const filtered = await configuration(
++            "[providers.codex]",
++            "enabled = true",
++            'exclude_models = ["openai/gpt-6.2-sol", "openai/gpt-6.2-astra"]',
++        );
++        expect(filtered.visibleModels.some((model) => model.id.includes("gpt-6.2"))).toBe(false);
++    });
++
+     it("keeps GPT-6 Sol routable for existing sessions but out of what Codex offers", async () => {
+         const config = await configuration("[providers.codex]", "enabled = true");
+
+@@ -82,7 +112,7 @@ describe("opt-in models", () => {
+             'model = "openai/unknown"',
+             "[providers.codex]",
+             "enabled = true",
+-            'exclude_models = ["openai/gpt-6.1-sol", "openai/gpt-6.1-terra", "openai/gpt-6-astra"]',
++            'exclude_models = ["openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "openai/gpt-6.1-sol", "openai/gpt-6.1-terra", "openai/gpt-6-astra"]',
+         );
+
+         expect(config.models[0]?.id).toBe("openai/gpt-6-luna");
+@@ -95,7 +125,7 @@ describe("opt-in models", () => {
+             'model = "openai/unknown"',
+             "[providers.codex]",
+             "enabled = true",
+-            'exclude_models = ["openai/gpt-6.1-sol", "openai/gpt-6.1-terra", "openai/gpt-6-astra", "openai/gpt-6-luna"]',
++            'exclude_models = ["openai/gpt-6.2-sol", "openai/gpt-6.2-astra", "openai/gpt-6.1-sol", "openai/gpt-6.1-terra", "openai/gpt-6-astra", "openai/gpt-6-luna"]',
+         );
+         expect(only.models.map((model) => model.id)).toEqual([SOL]);
+         expect(only.visibleModels).toEqual([]);
+diff --git a/packages/happy-agent/scripts/verifyProviderBinding.ts b/packages/happy-agent/scripts/verifyProviderBinding.ts
+index fad4ce4b..71a39513 100644
+--- a/packages/happy-agent/scripts/verifyProviderBinding.ts
++++ b/packages/happy-agent/scripts/verifyProviderBinding.ts
+@@ -4,6 +4,16 @@ import { join } from "node:path";
+
+ const FIXED_SEARCH_SHA256 = "8105df6311ca2a7f9c36094cc5a1855721a2aee5eab8dad77ba55d7523eddd96";
+ const SEARCH_PATH = "dist/vendors/codex/impl/searchCodexTools.js";
++const GPT62_MODULES = {
++    "dist/vendors/codexAppServer/resolveCodexExecutable.d.ts":
++        "6d5850322ad1feef2e449a6e135137be24e26a4d47c7c186a03723a1498e5d0e",
++    "dist/vendors/codex/impl/getCodexModelProperties.js":
++        "0422117faeb8cf130f79f5c7faa6ab8b9593dcbc6ab112c15977d6e618a8d0d8",
++    "dist/vendors/foreignAgents/codexCliAgent.js":
++        "ba3c6df02d4e08a672289bb6fcb618d7ee8fbee5cf1a62d714383d6df91125d2",
++    "dist/vendors/codexAppServer/resolveCodexExecutable.js":
++        "c83ef09634cb8be33b19347737506cf766a61eeb5a325270044b35c330b71936",
++};
+
+ /** Fail before bundling if the published provider lacks the reviewed discovery fix. */
+ export function verifyProviderBinding(providerRoot: string, compiledProviderRoot: string): string {
+@@ -25,5 +35,16 @@ export function verifyProviderBinding(providerRoot: string, compiledProviderRoot
+             "The resolved happy-providers discovery module differs from the reviewed build; install the frozen patched lockfile.",
+         );
+     }
++    for (const [path, expected] of Object.entries(GPT62_MODULES)) {
++        const built = readFileSync(join(compiledProviderRoot, path));
++        if (createHash("sha256").update(built).digest("hex") !== expected) {
++            throw new Error(`Build the reviewed GPT-6.2 provider module before bundling: ${path}`);
++        }
++        if (!readFileSync(join(providerRoot, path)).equals(built)) {
++            throw new Error(
++                `The resolved GPT-6.2 provider module differs from the reviewed build: ${path}`,
++            );
++        }
++    }
+     return hash;
+ }
+diff --git a/packages/happy-agent/tests/verifyProviderBinding.test.ts b/packages/happy-agent/tests/verifyProviderBinding.test.ts
+index 2cef1302..b3abdee0 100644
+--- a/packages/happy-agent/tests/verifyProviderBinding.test.ts
++++ b/packages/happy-agent/tests/verifyProviderBinding.test.ts
+@@ -13,12 +13,18 @@ function fixture() {
+     owned.push(root);
+     const installed = join(root, "installed");
+     const compiled = join(root, "compiled");
+-    const bytes = readFileSync(
+-        resolve(import.meta.dirname, "../../happy-providers/dist", searchPath.slice(5)),
+-    );
+-    for (const path of [installed, compiled]) {
+-        mkdirSync(dirname(join(path, searchPath)), { recursive: true });
+-        writeFileSync(join(path, searchPath), bytes);
++    for (const file of [
++        searchPath,
++        "dist/vendors/codex/impl/getCodexModelProperties.js",
++        "dist/vendors/codexAppServer/resolveCodexExecutable.d.ts",
++        "dist/vendors/foreignAgents/codexCliAgent.js",
++        "dist/vendors/codexAppServer/resolveCodexExecutable.js",
++    ]) {
++        const bytes = readFileSync(resolve(import.meta.dirname, "../../happy-providers", file));
++        for (const path of [installed, compiled]) {
++            mkdirSync(dirname(join(path, file)), { recursive: true });
++            writeFileSync(join(path, file), bytes);
++        }
+     }
+     writeFileSync(
+         join(installed, "package.json"),
+@@ -32,6 +38,16 @@ afterEach(() => {
+ });
+
+ describe("standalone provider binding", () => {
++    it.each([
++        "dist/vendors/codex/impl/getCodexModelProperties.js",
++        "dist/vendors/codexAppServer/resolveCodexExecutable.d.ts",
++    ])("rejects a stale GPT-6.2 module even when discovery is patched: %s", (file) => {
++        const { installed, compiled } = fixture();
++        writeFileSync(join(installed, file), "// stale GPT-6.2 support\n");
++        expect(() => verifyProviderBinding(installed, compiled)).toThrow("resolved GPT-6.2");
++        writeFileSync(join(compiled, file), "// stale GPT-6.2 support\n");
++        expect(() => verifyProviderBinding(installed, compiled)).toThrow("reviewed GPT-6.2");
++    });
+     it("accepts the exact reviewed compiled search module", () => {
+         const { installed, compiled } = fixture();
+         expect(verifyProviderBinding(installed, compiled)).toBe(
+diff --git a/packages/happy-providers/package.json b/packages/happy-providers/package.json
+index 4780c48a..3dd5b3a1 100644
+--- a/packages/happy-providers/package.json
++++ b/packages/happy-providers/package.json
+@@ -51,7 +51,7 @@
+         "@anthropic-ai/sdk": "0.110.0",
+         "@aws-sdk/credential-provider-node": "3.972.71",
+         "@modelcontextprotocol/sdk": "^1.29.0",
+-        "@openai/codex": "0.160.1",
++        "@openai/codex": "0.166.0",
+         "@sinclair/typebox": "^0.34.49",
+         "@smithy/hash-node": "^4.5.2",
+         "@smithy/signature-v4": "5.6.9",
+diff --git a/packages/happy-providers/sources/vendors/codex/impl/getCodexModelProperties.ts b/packages/happy-providers/sources/vendors/codex/impl/getCodexModelProperties.ts
+index 86cec448..7b6cb61c 100644
+--- a/packages/happy-providers/sources/vendors/codex/impl/getCodexModelProperties.ts
++++ b/packages/happy-providers/sources/vendors/codex/impl/getCodexModelProperties.ts
+@@ -26,6 +26,19 @@ const MODEL_PROPERTIES: Readonly<Record<string, CodexModelProperties>> = {
+         defaultEffort: "medium",
+         responsesLite: false,
+     },
++    // OpenAI Codex catalog 6c0cee502d215e5df2dd9a303cf2e252229c9e12.
++    "gpt-6.2-sol": {
++        compactionHash: "3000",
++        contextWindow: 500_000,
++        defaultEffort: "low",
++        responsesLite: true,
++    },
++    "gpt-6.2-astra": {
++        compactionHash: "3000",
++        contextWindow: 272_000,
++        defaultEffort: "low",
++        responsesLite: true,
++    },
+     "gpt-6.1-sol": {
+         compactionHash: "3000",
+         contextWindow: 272_000,
+diff --git a/packages/happy-providers/sources/vendors/codexAppServer/resolveCodexExecutable.ts b/packages/happy-providers/sources/vendors/codexAppServer/resolveCodexExecutable.ts
+index 78b5c555..9a130ed4 100644
+--- a/packages/happy-providers/sources/vendors/codexAppServer/resolveCodexExecutable.ts
++++ b/packages/happy-providers/sources/vendors/codexAppServer/resolveCodexExecutable.ts
+@@ -7,7 +7,7 @@ import type { AcpAgentLaunch } from "@/protocol/acp/AcpProvider.js";
+ const require = createRequire(import.meta.url);
+
+ /** The release Happy is tested against, fetched with `npx` only when nothing else is installed. */
+-export const CODEX_PINNED_VERSION = "0.160.1";
++export const CODEX_PINNED_VERSION = "0.166.0";
+
+ const TARGETS: Readonly<Record<string, readonly [triple: string, platformPackage: string]>> = {
+     "darwin-arm64": ["aarch64-apple-darwin", "@openai/codex-darwin-arm64"],
+diff --git a/packages/happy-providers/sources/vendors/foreignAgents/codexCliAgent.ts b/packages/happy-providers/sources/vendors/foreignAgents/codexCliAgent.ts
+index 66c1995d..087b0043 100644
+--- a/packages/happy-providers/sources/vendors/foreignAgents/codexCliAgent.ts
++++ b/packages/happy-providers/sources/vendors/foreignAgents/codexCliAgent.ts
+@@ -12,6 +12,8 @@ import { getCodexModelProperties } from "@/vendors/codex/impl/getCodexModelPrope
+ const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+ const models: readonly ForeignAgentModel[] = [
++    model("gpt-6.2-sol", "Codex · GPT-6.2 Sol", "low"),
++    model("gpt-6.2-astra", "Codex · GPT-6.2 Astra", "low"),
+     model("gpt-6.1-sol", "Codex · GPT-6.1 Sol", "high"),
+     model("gpt-6.1-terra", "Codex · GPT-6.1 Terra", "low"),
+     model("gpt-6-sol", "Codex · GPT-6 Sol", "high"),
+diff --git a/packages/happy-providers/tests/codexCliAgentModels.test.ts b/packages/happy-providers/tests/codexCliAgentModels.test.ts
+index b4ba34b4..f1fb69b1 100644
+--- a/packages/happy-providers/tests/codexCliAgentModels.test.ts
++++ b/packages/happy-providers/tests/codexCliAgentModels.test.ts
+@@ -1,6 +1,24 @@
+ import { expect, it } from "vitest";
+ import { codexCliAgent } from "@/vendors/foreignAgents/codexCliAgent.js";
+
++it.each([
++    ["gpt-6.2-sol", 500_000],
++    ["gpt-6.2-astra", 272_000],
++])("offers %s through the CLI fallback and selector", (model, contextWindow) => {
++    expect(codexCliAgent.models.find((entry) => entry.id === `codex-cli/${model}`)).toMatchObject({
++        contextWindow,
++        defaultEffort: "low",
++        effortLevels: ["low", "medium", "high", "xhigh", "max"],
++    });
++    expect(codexCliAgent.modelsFromSelector([{ value: model, name: model }])[0]).toMatchObject({
++        contextWindow,
++    });
++    expect(codexCliAgent.profile?.modelOptions?.(`codex-cli/${model}`, "high")).toEqual([
++        { configId: "model", value: model },
++        { configId: "reasoning_effort", value: "high" },
++    ]);
++});
++
+ it("uses Terra's published subscription limits in the CLI fallback and selector", () => {
+     expect(
+         codexCliAgent.models.find((model) => model.id === "codex-cli/gpt-6.1-terra"),
+diff --git a/packages/happy-providers/tests/codexModelProperties.test.ts b/packages/happy-providers/tests/codexModelProperties.test.ts
+index 428f0561..e22b202f 100644
+--- a/packages/happy-providers/tests/codexModelProperties.test.ts
++++ b/packages/happy-providers/tests/codexModelProperties.test.ts
+@@ -7,6 +7,35 @@ import { isCodexV2Model } from "@/vendors/codex/impl/isCodexV2Model.js";
+ import { resolveCodexReasoningEffort } from "@/vendors/codex/impl/resolveCodexReasoningEffort.js";
+
+ describe("Codex model properties", () => {
++    it.each([
++        ["gpt-6.2-sol", 500_000],
++        ["gpt-6.2-astra", 272_000],
++    ])("uses the published GPT-6.2 wire contract for %s", (model, contextWindow) => {
++        expect(getCodexModelProperties(model)).toEqual({
++            compactionHash: "3000",
++            contextWindow,
++            defaultEffort: "low",
++            responsesLite: true,
++        });
++        expect(isCodexV2Model(model)).toBe(true);
++        expect(resolveCodexReasoningEffort(model, undefined)).toBe("low");
++        const request = createCodexCliRequest({
++            clientMetadata: {},
++            context: { instructions: "GPT-6.2 instructions.", messages: [] },
++            effort: "low",
++            model,
++            promptCacheKey: "gpt62-session",
++            tools: [],
++        });
++        expect(request).toMatchObject({
++            model,
++            parallel_tool_calls: false,
++            reasoning: { context: "all_turns", effort: "low" },
++        });
++        expect(request).not.toHaveProperty("instructions");
++        expect(codexModelsShareConfiguration(model, "gpt-6.1-sol")).toBe(false);
++    });
++
+     it("uses OpenAI's published GPT-6.1 Terra subscription profile", () => {
+         expect(getCodexModelProperties("gpt-6.1-terra")).toEqual({
+             compactionHash: "3000",
+diff --git a/packages/happy-providers/tests/modelIds.test.ts b/packages/happy-providers/tests/modelIds.test.ts
+index c1db9630..4abdfffa 100644
+--- a/packages/happy-providers/tests/modelIds.test.ts
++++ b/packages/happy-providers/tests/modelIds.test.ts
+@@ -19,6 +19,8 @@ describe("Rig model IDs", () => {
+         [resolveBedrockModelId, "anthropic/fable-5-1", "anthropic.claude-fable-5-1"],
+         [resolveBedrockModelId, "anthropic/opus-5-5", "anthropic.claude-opus-5-5"],
+         [resolveBedrockModelId, "anthropic/opus-5", "anthropic.claude-opus-5"],
++        [resolveCodexModelId, "openai/gpt-6.2-sol", "gpt-6.2-sol"],
++        [resolveCodexModelId, "openai/gpt-6.2-astra", "gpt-6.2-astra"],
+         [resolveCodexModelId, "openai/gpt-6.1-sol", "gpt-6.1-sol"],
+         [resolveCodexModelId, "openai/gpt-6.1-terra", "gpt-6.1-terra"],
+         [resolveCodexModelId, "openai/gpt-6-astra", "gpt-6-astra"],
+diff --git a/patches/@slopus__happy-providers@0.0.53.patch b/patches/@slopus__happy-providers@0.0.53.patch
+index 91bb7900..ab6d334c 100644
+--- a/patches/@slopus__happy-providers@0.0.53.patch
++++ b/patches/@slopus__happy-providers@0.0.53.patch
+@@ -30,4 +30,66 @@ diff --git a/dist/vendors/codex/impl/searchCodexTools.js b/dist/vendors/codex/im
+ +        left.index - right.index);
+      return scored.slice(0, limit).map(({ index }) => tools[index]);
+  }
+- //# sourceMappingURL=searchCodexTools.js.map
+\ No newline at end of file
++ //# sourceMappingURL=searchCodexTools.js.map
++diff --git a/dist/vendors/codex/impl/getCodexModelProperties.js b/dist/vendors/codex/impl/getCodexModelProperties.js
++index 2272020..0f96744 100644
++--- a/dist/vendors/codex/impl/getCodexModelProperties.js
+++++ b/dist/vendors/codex/impl/getCodexModelProperties.js
++@@ -17,6 +17,19 @@ const MODEL_PROPERTIES = {
++         defaultEffort: "medium",
++         responsesLite: false,
++     },
+++    // OpenAI Codex catalog 6c0cee502d215e5df2dd9a303cf2e252229c9e12.
+++    "gpt-6.2-sol": {
+++        compactionHash: "3000",
+++        contextWindow: 500_000,
+++        defaultEffort: "low",
+++        responsesLite: true,
+++    },
+++    "gpt-6.2-astra": {
+++        compactionHash: "3000",
+++        contextWindow: 272_000,
+++        defaultEffort: "low",
+++        responsesLite: true,
+++    },
++     "gpt-6.1-sol": {
++         compactionHash: "3000",
++         contextWindow: 272_000,
++diff --git a/dist/vendors/foreignAgents/codexCliAgent.js b/dist/vendors/foreignAgents/codexCliAgent.js
++index d683b26..b6d922d 100644
++--- a/dist/vendors/foreignAgents/codexCliAgent.js
+++++ b/dist/vendors/foreignAgents/codexCliAgent.js
++@@ -4,6 +4,8 @@ import { codexAppServerLaunch } from "../../vendors/codexAppServer/resolveCodexE
++ import { getCodexModelProperties } from "../../vendors/codex/impl/getCodexModelProperties.js";
++ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
++ const models = [
+++    model("gpt-6.2-sol", "Codex · GPT-6.2 Sol", "low"),
+++    model("gpt-6.2-astra", "Codex · GPT-6.2 Astra", "low"),
++     model("gpt-6.1-sol", "Codex · GPT-6.1 Sol", "high"),
++     model("gpt-6.1-terra", "Codex · GPT-6.1 Terra", "low"),
++     model("gpt-6-sol", "Codex · GPT-6 Sol", "high"),
++diff --git a/dist/vendors/codexAppServer/resolveCodexExecutable.js b/dist/vendors/codexAppServer/resolveCodexExecutable.js
++index 2cd5dbc..60e7d4e 100644
++--- a/dist/vendors/codexAppServer/resolveCodexExecutable.js
+++++ b/dist/vendors/codexAppServer/resolveCodexExecutable.js
++@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
++ import { delimiter, dirname, join } from "node:path";
++ const require = createRequire(import.meta.url);
++ /** The release Happy is tested against, fetched with `npx` only when nothing else is installed. */
++-export const CODEX_PINNED_VERSION = "0.160.1";
+++export const CODEX_PINNED_VERSION = "0.166.0";
++ const TARGETS = {
++     "darwin-arm64": ["aarch64-apple-darwin", "@openai/codex-darwin-arm64"],
++     "darwin-x64": ["x86_64-apple-darwin", "@openai/codex-darwin-x64"],
++diff --git a/dist/vendors/codexAppServer/resolveCodexExecutable.d.ts b/dist/vendors/codexAppServer/resolveCodexExecutable.d.ts
++index 4336372..195f4af 100644
++--- a/dist/vendors/codexAppServer/resolveCodexExecutable.d.ts
+++++ b/dist/vendors/codexAppServer/resolveCodexExecutable.d.ts
++@@ -1,6 +1,6 @@
++ import type { AcpAgentLaunch } from "../../protocol/acp/AcpProvider.js";
++ /** The release Happy is tested against, fetched with `npx` only when nothing else is installed. */
++-export declare const CODEX_PINNED_VERSION = "0.160.1";
+++export declare const CODEX_PINNED_VERSION = "0.166.0";
++ /**
++  * How to start `codex app-server`: the pinned release installed with this package, then a `codex`
++  * on PATH, then the pinned release through `npx`. The pinned binary is started directly with its
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 76aa1efd..b32bbc7a 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -5,6 +5,7 @@ settings:
+   excludeLinksFromLockfile: false
+
+ overrides:
++  '@openai/codex': 0.166.0
+   '@slopus/happy-providers': 0.0.53
+   '@steve.kite/stdlib': 0.0.12
+
+@@ -18,7 +19,7 @@ patchedDependencies:
+     hash: a595e20a32e8eff3ee4484f4fcb3c627b188f13e7dbd03be03547caf54ae4bbd
+     path: patches/@parcel__watcher@2.6.0.patch
+   '@slopus/happy-providers@0.0.53':
+-    hash: ebbb68d5fbd47dc78c95ff0d3845dee263e306b830eeca6837c5e2d00c84047c
++    hash: c73f67abc156562a7a29d252125640aa00588b4ae6d07f8352b9f674a61e5b95
+     path: patches/@slopus__happy-providers@0.0.53.patch
+   libsql@0.5.29:
+     hash: b0b8f583a51a91e4873f7198c6d8aa4679534b7f0bfe9674ab52edd05ac943c7
+@@ -102,7 +103,7 @@ importers:
+         version: 0.0.20
+       '@slopus/happy-providers':
+         specifier: 0.0.53
+-        version: 0.0.53(patch_hash=ebbb68d5fbd47dc78c95ff0d3845dee263e306b830eeca6837c5e2d00c84047c)(ws@8.21.1)(zod@4.4.3)
++        version: 0.0.53(patch_hash=c73f67abc156562a7a29d252125640aa00588b4ae6d07f8352b9f674a61e5b95)(ws@8.21.1)(zod@4.4.3)
+       '@steve.kite/stdlib':
+         specifier: 0.0.12
+         version: 0.0.12
+@@ -142,7 +143,7 @@ importers:
+         version: 0.34.49
+       '@slopus/happy-providers':
+         specifier: 0.0.53
+-        version: 0.0.53(patch_hash=ebbb68d5fbd47dc78c95ff0d3845dee263e306b830eeca6837c5e2d00c84047c)(ws@8.21.1)(zod@4.4.3)
++        version: 0.0.53(patch_hash=c73f67abc156562a7a29d252125640aa00588b4ae6d07f8352b9f674a61e5b95)(ws@8.21.1)(zod@4.4.3)
+       '@steve.kite/stdlib':
+         specifier: 0.0.12
+         version: 0.0.12
+@@ -257,7 +258,7 @@ importers:
+         version: link:../happy-agent-modules
+       '@slopus/happy-providers':
+         specifier: 0.0.53
+-        version: 0.0.53(patch_hash=ebbb68d5fbd47dc78c95ff0d3845dee263e306b830eeca6837c5e2d00c84047c)(ws@8.21.1)(zod@4.4.3)
++        version: 0.0.53(patch_hash=c73f67abc156562a7a29d252125640aa00588b4ae6d07f8352b9f674a61e5b95)(ws@8.21.1)(zod@4.4.3)
+       '@steve.kite/stdlib':
+         specifier: 0.0.12
+         version: 0.0.12
+@@ -381,7 +382,7 @@ importers:
+         version: 0.1.30
+       '@slopus/happy-providers':
+         specifier: 0.0.53
+-        version: 0.0.53(patch_hash=ebbb68d5fbd47dc78c95ff0d3845dee263e306b830eeca6837c5e2d00c84047c)(ws@8.21.1)(zod@4.4.3)
++        version: 0.0.53(patch_hash=c73f67abc156562a7a29d252125640aa00588b4ae6d07f8352b9f674a61e5b95)(ws@8.21.1)(zod@4.4.3)
+       '@steve.kite/stdlib':
+         specifier: 0.0.12
+         version: 0.0.12
+@@ -509,8 +510,8 @@ importers:
+         specifier: ^1.29.0
+         version: 1.29.0(zod@4.4.3)
+       '@openai/codex':
+-        specifier: 0.160.1
+-        version: 0.160.1
++        specifier: 0.166.0
++        version: 0.166.0
+       '@sinclair/typebox':
+         specifier: ^0.34.49
+         version: 0.34.49
+@@ -1327,43 +1328,43 @@ packages:
+     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
+     engines: {node: '>= 8'}
+
+-  '@openai/codex@0.160.1':
+-    resolution: {integrity: sha512-f1yrJhwgimKQI1kYQlxdPJcFwkNZxZrbz7Hf89EAcnLqkQ7TiESzr2FgSZn13Ga5RuHjlVUfurzwq10wk9zw2g==}
++  '@openai/codex@0.166.0':
++    resolution: {integrity: sha512-2Szlp1l1cz5TX1ccpX4Zok3DZrot9xeZe0km+6/1v8JmqxADwyJxKBJah4dBymkwtS25j/u6dipJusTOI97Z8Q==}
+     engines: {node: '>=16'}
+     hasBin: true
+
+-  '@openai/codex@0.160.1-darwin-arm64':
+-    resolution: {integrity: sha512-6Znu97O7+Ie/cnUpsWLx6NlcPc7DNuj6sAs58xpt0/tKRgx4+xgE9zca1YrwqQUBjUQO1HexudyimmhpZjdWlA==}
++  '@openai/codex@0.166.0-darwin-arm64':
++    resolution: {integrity: sha512-5fWH6qqUInACcRADIewjlnRxDb4QLe0uriwehiZz0+viuAAB8I+WWefqw4xwHvyKaxeiGX4uK56+vrgfvFk3FQ==}
+     engines: {node: '>=16'}
+     cpu: [arm64]
+     os: [darwin]
+
+-  '@openai/codex@0.160.1-darwin-x64':
+-    resolution: {integrity: sha512-Q33hmY6BxhoQRgCo4f/xS20yMxORnilQMNdr5w1bXSkXGYAty8/z9odcHbsNYUM6m0fNle12DHLQ5F0Dpfji3A==}
++  '@openai/codex@0.166.0-darwin-x64':
++    resolution: {integrity: sha512-Vj5wXJPizKmrzNtnRNQf9PP6FJkG3iJU/UO3NE4WvkENZGoQfmImdwf4MVRI5NgwjSuC6LT0HbBRHPVVnwGHuw==}
+     engines: {node: '>=16'}
+     cpu: [x64]
+     os: [darwin]
+
+-  '@openai/codex@0.160.1-linux-arm64':
+-    resolution: {integrity: sha512-JLyjBlmjPvwTaicHemw+y5xQSz3Uja2r7F/xkvS8gFufTA2g132Ak+0fo35xnJ/k2uc9fTtjm0LrsEGI78L6Ng==}
++  '@openai/codex@0.166.0-linux-arm64':
++    resolution: {integrity: sha512-w0ScAsBr9aZKtIFrh6HN6KU2yjKKeSCzYfbb7DB0Ccj4BYPzeZtUeQprbycLCwuX3AFQdbdjapmLho2iot74jQ==}
+     engines: {node: '>=16'}
+     cpu: [arm64]
+     os: [linux]
+
+-  '@openai/codex@0.160.1-linux-x64':
+-    resolution: {integrity: sha512-sIDhqV+bsZKKVaVFVY5iB+pAzyOz2XRm3H1KXCsSJwGj5p98qnrT0Fweo1Hfe7WnyTp8mfBNdbVzUeO+mHYugA==}
++  '@openai/codex@0.166.0-linux-x64':
++    resolution: {integrity: sha512-CxDm3+D1cpbGJeHrdzINoG+3wn9BVncP4qpZaaNYkxe8iPtRJOYyCJnnPoVjWRIBvI9vPKbRoifsMSA5xDaUpw==}
+     engines: {node: '>=16'}
+     cpu: [x64]
+     os: [linux]
+
+-  '@openai/codex@0.160.1-win32-arm64':
+-    resolution: {integrity: sha512-PCGz2kVUBKKzyKv/cqo/1WqWN8GVUyk9sk0LyWIyXftdU0t+SSsGp45c2I6iOitm88ftGB3LxFHpTMnaiIKU7w==}
++  '@openai/codex@0.166.0-win32-arm64':
++    resolution: {integrity: sha512-LWO1cyGlxbKgeUM7QJ1a6QMSsJi++3PqgIi6BmIUBoj/kzZqRIR69UDMQgeU/9izzJFYMSbwt++lHnUFyjQXlA==}
+     engines: {node: '>=16'}
+     cpu: [arm64]
+     os: [win32]
+
+-  '@openai/codex@0.160.1-win32-x64':
+-    resolution: {integrity: sha512-yyqykHtHNhm0ZViofGozz9a4ffUyXDsiyRu9Q2hPNg/cu4uzSsovNr5kDmzBXPFWAilmlZuNkwpw1W7uae2nlg==}
++  '@openai/codex@0.166.0-win32-x64':
++    resolution: {integrity: sha512-NS8Ps5oG5r19pCrMCUXwUqOui6odnUIoBlQkrjCJ+h1k6KiwCzC/+mI9d3nSZCqFoVONPBTmqyq8NYq3YaFGyA==}
+     engines: {node: '>=16'}
+     cpu: [x64]
+     os: [win32]
+@@ -1963,10 +1964,6 @@ packages:
+     resolution: {integrity: sha512-E4yMfA8jUK2cGYyiSEh9xk4IWyPLJUfjMAxd5QQwmzeIuxI8zGwXO2/bORzcIwUMPr0IG8PQPJooiHAbl1m4Mg==}
+     engines: {node: '>=22.19.0'}
+
+-  '@slopus/happy-agent-client@0.0.151':
+-    resolution: {integrity: sha512-MadVwIKmOVx2dNPPo9j1b+QSKKfslcmbUjd6CpGzS7ZBG093xuaWQhs7+k83etYZRlxXt2Km5m1N2vJIWZwzMg==}
+-    engines: {node: '>=20'}
+-
+   '@slopus/happy-agent-compute@0.1.30':
+     resolution: {integrity: sha512-Ej0cPMpDGhrlx3hgamqpPzxb5qPX1RlYgiefoLoM03b0ZBE2w0JPHGPON7n2FqCOniKPAqo5KRubxYYZSFmFMQ==}
+     engines: {node: '>=22.19.0'}
+@@ -4841,31 +4838,31 @@ snapshots:
+       '@nodelib/fs.scandir': 2.1.5
+       fastq: 1.20.1
+
+-  '@openai/codex@0.160.1':
++  '@openai/codex@0.166.0':
+     optionalDependencies:
+-      '@openai/codex-darwin-arm64': '@openai/codex@0.160.1-darwin-arm64'
+-      '@openai/codex-darwin-x64': '@openai/codex@0.160.1-darwin-x64'
+-      '@openai/codex-linux-arm64': '@openai/codex@0.160.1-linux-arm64'
+-      '@openai/codex-linux-x64': '@openai/codex@0.160.1-linux-x64'
+-      '@openai/codex-win32-arm64': '@openai/codex@0.160.1-win32-arm64'
+-      '@openai/codex-win32-x64': '@openai/codex@0.160.1-win32-x64'
++      '@openai/codex-darwin-arm64': '@openai/codex@0.166.0-darwin-arm64'
++      '@openai/codex-darwin-x64': '@openai/codex@0.166.0-darwin-x64'
++      '@openai/codex-linux-arm64': '@openai/codex@0.166.0-linux-arm64'
++      '@openai/codex-linux-x64': '@openai/codex@0.166.0-linux-x64'
++      '@openai/codex-win32-arm64': '@openai/codex@0.166.0-win32-arm64'
++      '@openai/codex-win32-x64': '@openai/codex@0.166.0-win32-x64'
+
+-  '@openai/codex@0.160.1-darwin-arm64':
++  '@openai/codex@0.166.0-darwin-arm64':
+     optional: true
+
+-  '@openai/codex@0.160.1-darwin-x64':
++  '@openai/codex@0.166.0-darwin-x64':
+     optional: true
+
+-  '@openai/codex@0.160.1-linux-arm64':
++  '@openai/codex@0.166.0-linux-arm64':
+     optional: true
+
+-  '@openai/codex@0.160.1-linux-x64':
++  '@openai/codex@0.166.0-linux-x64':
+     optional: true
+
+-  '@openai/codex@0.160.1-win32-arm64':
++  '@openai/codex@0.166.0-win32-arm64':
+     optional: true
+
+-  '@openai/codex@0.160.1-win32-x64':
++  '@openai/codex@0.166.0-win32-x64':
+     optional: true
+
+   '@opentelemetry/api-logs@0.221.0':
+@@ -5266,7 +5263,7 @@ snapshots:
+       '@libsql/client': 0.18.0(patch_hash=90434d5ce5f0f99730247b66b6916a4a40d3019cdf938903efa57e36177f75f8)
+       '@paralleldrive/cuid2': 3.3.0
+       '@sinclair/typebox': 0.34.49
+-      '@slopus/happy-providers': 0.0.53(patch_hash=ebbb68d5fbd47dc78c95ff0d3845dee263e306b830eeca6837c5e2d00c84047c)(ws@8.21.1)(zod@4.4.3)
++      '@slopus/happy-providers': 0.0.53(patch_hash=c73f67abc156562a7a29d252125640aa00588b4ae6d07f8352b9f674a61e5b95)(ws@8.21.1)(zod@4.4.3)
+       '@steve.kite/stdlib': 0.0.12
+       drizzle-orm: 0.45.2(@electric-sql/pglite@0.5.5)(@libsql/client@0.18.0(patch_hash=90434d5ce5f0f99730247b66b6916a4a40d3019cdf938903efa57e36177f75f8))(@opentelemetry/api@1.9.1)(@types/pg@8.15.6)(postgres@3.4.9)(sql.js@1.14.1)
+       postgres: 3.4.9
+@@ -5304,11 +5301,6 @@ snapshots:
+       - ws
+       - zod
+
+-  '@slopus/happy-agent-client@0.0.151':
+-    dependencies:
+-      '@sinclair/typebox': 0.34.49
+-      parse5: 8.0.1
+-
+   '@slopus/happy-agent-compute@0.1.30':
+     dependencies:
+       '@lydell/node-pty': 1.2.0-beta.15
+@@ -5351,7 +5343,7 @@ snapshots:
+   '@slopus/happy-agent-supervisor@0.0.20-win32-x64':
+     optional: true
+
+-  '@slopus/happy-providers@0.0.53(patch_hash=ebbb68d5fbd47dc78c95ff0d3845dee263e306b830eeca6837c5e2d00c84047c)(ws@8.21.1)(zod@4.4.3)':
++  '@slopus/happy-providers@0.0.53(patch_hash=c73f67abc156562a7a29d252125640aa00588b4ae6d07f8352b9f674a61e5b95)(ws@8.21.1)(zod@4.4.3)':
+     dependencies:
+       '@agentclientprotocol/sdk': 1.9.0(zod@4.4.3)
+       '@anthropic-ai/bedrock-sdk': 0.32.0(zod@4.4.3)
+@@ -5359,7 +5351,7 @@ snapshots:
+       '@anthropic-ai/sdk': 0.110.0(zod@4.4.3)
+       '@aws-sdk/credential-provider-node': 3.972.71
+       '@modelcontextprotocol/sdk': 1.29.0(zod@4.4.3)
+-      '@openai/codex': 0.160.1
++      '@openai/codex': 0.166.0
+       '@sinclair/typebox': 0.34.49
+       '@smithy/hash-node': 4.5.2
+       '@smithy/signature-v4': 5.6.9

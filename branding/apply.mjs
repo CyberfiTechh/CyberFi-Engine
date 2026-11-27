@@ -233,4 +233,7 @@ export function apply(platform, directory) {
   const providerHistory = join(here, 'provider-history-completion.patch');
   execFileSync('git', ['-C', root, 'apply', '--check', providerHistory]);
   execFileSync('git', ['-C', root, 'apply', providerHistory]);
+  const gpt62 = join(here, 'gpt62-support.patch');
+  execFileSync('git', ['-C', root, 'apply', '--check', gpt62]);
+  execFileSync('git', ['-C', root, 'apply', gpt62]);
 }

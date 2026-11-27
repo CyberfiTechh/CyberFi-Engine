@@ -1,0 +1,25 @@
+{
+  "upstreamSourceCommit": "3d672e414d70804cf9f1b20b44d7243c78e063c3",
+  "previousCanonicalSourceCommit": "28203c23edc5a6d30c6f908601618b3abd25ba99",
+  "providerCatalogCommit": "6c0cee502d215e5df2dd9a303cf2e252229c9e12",
+  "minimalCodexVersion": "0.166.0",
+  "patch": "gpt62-support.patch",
+  "patchSha256": "558e89b8fe1ab3a0df334de21eea38b796990d72c4e44443ffa222c44de664e6",
+  "sourceHashEncoding": "UTF-8 with LF newlines",
+  "sourceFiles": {
+    "package.json": "0e9d17e140605ff5d06683f7eeaee0f131aaa0e885ab8082f952937004289cd3",
+    "packages/happy-agent-modules/sources/config/impl/agentCatalog.ts": "100dbbbb7fef5b918dbfe9767fb51c8b7549469431b58a0c99b1b603bf490710",
+    "packages/happy-agent-modules/tests/config/optInModels.test.ts": "071d0c8142ee43249ac39f5fa29ca79f5cf7e4bc485f38658eae6d3c783da7ec",
+    "packages/happy-agent/scripts/verifyProviderBinding.ts": "c8e1cde974cf74cbea6897426f7906a9177e9bcdeea82eb7836edcbd2ee41b34",
+    "packages/happy-agent/tests/verifyProviderBinding.test.ts": "b092450e6395548eb488d50242cb90a7c709246d55a0cd0a90d4c6408418c5b2",
+    "packages/happy-providers/package.json": "19bbbde35775e89306afd1af596796f070108027a298caf4cd60b43520778504",
+    "packages/happy-providers/sources/vendors/codex/impl/getCodexModelProperties.ts": "e268c12b44ca1da69e79472ccd3c8b468ec155e91d9ae2d2ffc4fba3602bf510",
+    "packages/happy-providers/sources/vendors/codexAppServer/resolveCodexExecutable.ts": "eac6c124bec8f9784c52465aca265bdfdfb478b50ce496041ebd96bc48cc8897",
+    "packages/happy-providers/sources/vendors/foreignAgents/codexCliAgent.ts": "ec90aac2742d0a868bcb7773a8b11b45a5ea48529b6a073bee7c7cbb70f7d885",
+    "packages/happy-providers/tests/codexCliAgentModels.test.ts": "09c9a34b69c5504db2704670aba101865c58edc65406ad921b09fdb4bd42623c",
+    "packages/happy-providers/tests/codexModelProperties.test.ts": "4ddc74b2061d6709c0b298cce511d30cf4391d5dfce6d61230e9b65e3fa7b120",
+    "packages/happy-providers/tests/modelIds.test.ts": "657ad987e8e09c49f7253c9b986617756a90067c11de053ca221e340fb2716a1",
+    "patches/@slopus__happy-providers@0.0.53.patch": "c73f67abc156562a7a29d252125640aa00588b4ae6d07f8352b9f674a61e5b95",
+    "pnpm-lock.yaml": "b4fdf8eee0ee3eabaf707415779925698306f4535dbae89a61ddb35c26b78b29"
+  }
+}

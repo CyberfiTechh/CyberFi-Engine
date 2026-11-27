@@ -2,6 +2,28 @@
 
 CyberFi masaüstü uygulamasının ajan motoru dağıtımı. Kaynak [Happy Agent](https://github.com/slopus/happy-agent), MIT lisansı ve [özgün bildirim](LICENSE-Happy-Agent.txt) korunur.
 
+## GPT‑6.2 kaynak desteği
+
+`branding/gpt62-support.patch`, mevcut 0.4.128 kaynak zincirinden sonra uygulanır.
+Codex ve Codex CLI kataloglarına GPT‑6.2 Sol ve GPT‑6.2 Astra ekler; eski model
+seçimlerini ve kullanıcı filtrelerini korur. Model kimlikleri, Responses Lite,
+compaction hash ve bağlam sınırları [OpenAI Codex'in sabit kataloğundan](https://github.com/openai/codex/blob/6c0cee502d215e5df2dd9a303cf2e252229c9e12/codex-rs/models-manager/models.json)
+doğrulanmıştır. Sol 500.000, Astra 272.000 token varsayılan bağlam kullanır;
+872.000 token isteğe bağlı üst sınır otomatik etkinleştirilmez. Varsayılan efor
+`low`; desteklenen motor eforları `low`, `medium`, `high`, `xhigh`, `max`.
+Codex'in otomatik delegasyon içeren `ultra` seçeneği bu motor yüzeyinde sunulmaz.
+
+Kaynak ve yayımlanmış `happy-providers@0.0.53` çalışma zamanı birlikte yamalanır.
+Donmuş kilit dosyası, paketle birlikte gelen Codex'i resmî asgari sürüm
+`0.166.0` ile sabitler; kullanıcının sistem Codex kurulumu değiştirilmez.
+Derleme öncesi sağlayıcı kontrolü yeni çalışma zamanı modüllerini birebir
+doğrular; `branding/gpt62-source.json` kaynak ve yama özetlerini kaydeder.
+Windows ve iki macOS mimarisinin mevcut CI hatları katalog/alias,
+istek profili, filtre ve paket bağlama kontrollerini çalıştırır.
+
+Bu kaynak değişikliği tek başına kurulu motoru güncellemez veya yeni bir motor
+sürümü yayımlamaz. Gerçek hesaptaki model erişimi ayrıca doğrulanmalıdır.
+
 ## 0.4.128 hazırlığı
 
 Bu aday sürüm, açık araç kimliği arandığında doğru aracı önce getirir; böylece yönetici alt ajanları gereksiz keşif turları olmadan başlatabilir. Alt ajan geçmişindeki sınırlı mesaj ve çalışma kimlikleri, yöneticinin sonuçları gerçek kanıtla doğrulayıp görevleri Bitti sütununa taşımasını sağlar. Keşif çağrısı sınırı, erişim kontrolleri ve geçmişin bağlam bütçesi korunur.
